@@ -20,9 +20,13 @@ declare(strict_types=1);
 namespace Carsdotcom\LaravelJsonModel\Traits;
 
 use Carsdotcom\LaravelJsonModel\Exceptions\FieldNotExpandableException;
+use Carsdotcom\LaravelJsonModel\ExpansionPlan;
 use Carsdotcom\LaravelJsonModel\Helpers\ClassUsesTrait;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use LogicException;
 
 trait HasFieldExpansion
@@ -38,36 +42,48 @@ trait HasFieldExpansion
      */
     public function buildExpandedObject(array $with): self
     {
-        $expandable = $this->getPermittedExpands();
-        $relations = [];
-        $getMutatorAttributes = [];
-        $jsonModelAttributes = [];
+        $this->makeExpansionPlan($with)->apply([$this]);
 
-        $needsDeepExpansion = [];
+        return $this;
+    }
+
+    /**
+     * Check the requested fields against the permit lists and decide how to expand each one.
+     * Reads no data and runs no queries, so it is safe to call before a query to validate user input.
+     *
+     * @param array<string> $with  of properties, including nested properties with dot-notation
+     * @throws FieldNotExpandableException if a requested field is not in a permit list
+     * @throws DomainException if a model has no permit list
+     * @throws LogicException if a permitted field is not a relation, mutator, or JsonModel attribute
+     */
+    public function makeExpansionPlan(array $with): ExpansionPlan
+    {
+        $expandable = $this->getPermittedExpands();
+        $requested = [];
+        $relations = [];
+        $appends = [];
+        $jsonModelAttributes = [];
+        $children = [];
 
         foreach ($with as $requestedToExpand) {
             if (preg_match('/^([^.]+)\.(.+)$/', $requestedToExpand, $matches)) {
                 $requestedToExpand = $matches[1];
-                if (isset($needsDeepExpansion[$requestedToExpand])) {
-                    $needsDeepExpansion[$requestedToExpand][] = $matches[2];
-                } else {
-                    $needsDeepExpansion[$requestedToExpand] = [$matches[2]];
-                }
+                $children[$requestedToExpand][] = $matches[2];
             }
 
             if (!in_array($requestedToExpand, $expandable, true)) {
                 throw new FieldNotExpandableException($requestedToExpand);
             }
 
-            /**
-             * We batch up attributes and load them all at once because
-             * ->load and ->withJsonModelAttributes can't be called iteratively,
-             * they reset every time they're called
-             */
+            if (in_array($requestedToExpand, $requested, true)) {
+                continue;
+            }
+            $requested[] = $requestedToExpand;
+
             if ($this->hasGetMutator($requestedToExpand) || $this->hasAttributeMutator($requestedToExpand)) {
-                $getMutatorAttributes[] = $requestedToExpand;
+                $appends[] = $requestedToExpand;
             } elseif ($this->isRelation($requestedToExpand)) {
-                $relations[] = $requestedToExpand;
+                $relations[$requestedToExpand] = null;
             } elseif (
                 (new ClassUsesTrait())($this, HasJsonModelAttributes::class) &&
                 $this->isJsonModelAttribute($requestedToExpand)
@@ -78,23 +94,72 @@ trait HasFieldExpansion
             }
         }
 
-        if ($relations) {
-            $this->load($relations);
+        $deep = [];
+        foreach ($children as $field => $grandchildren) {
+            if (!array_key_exists($field, $relations)) {
+                $deep[$field] = $grandchildren;
+                continue;
+            }
+            $relation = $this->{$field}();
+            if (!$relation instanceof Relation) {
+                throw new LogicException("Field [{$field}] in expandable config array is not valid.");
+            }
+            $related = $relation->getRelated();
+            if (!(new ClassUsesTrait())($related, __TRAIT__)) {
+                throw new DomainException(
+                    get_class($related) . ' does not use HasFieldExpansion, so ' . $field . ' cannot be expanded deeper.',
+                );
+            }
+            $relations[$field] = $related->makeExpansionPlan($grandchildren);
         }
 
-        if ($getMutatorAttributes) {
-            $this->append($getMutatorAttributes);
-        }
+        return new ExpansionPlan($requested, $relations, $appends, $jsonModelAttributes, $deep);
+    }
 
-        if ($jsonModelAttributes) {
-            $this->withJsonModelAttributes($jsonModelAttributes);
-        }
+    /**
+     * Static version of makeExpansionPlan, for validating input before there is a model.
+     * @param array<string> $with
+     */
+    public static function planExpansion(array $with): ExpansionPlan
+    {
+        return (new static())->makeExpansionPlan($with);
+    }
 
-        foreach ($needsDeepExpansion as $child => $grandchildren) {
-            $this->{$child}->buildExpandedObject($grandchildren);
-        }
+    /**
+     * Plan the expansion of the `expand` query param of the request.
+     */
+    public static function planExpansionFromRequest(Request $request): ExpansionPlan
+    {
+        return static::planExpansion(static::parseExpandQuery($request->query('expand')));
+    }
 
-        return $this;
+    /**
+     * Query scope: expand every model the query returns, in a constant number of queries.
+     * Relations are eager loaded with with(), so a page of 500 rows costs one extra query per relation,
+     * not one per row.
+     *
+     *   Owner::query()->expand(['pets', 'shout_name'])->paginate(500);
+     *
+     * @param Builder $query
+     * @param array<string> $with  of properties, including nested properties with dot-notation
+     */
+    public function scopeExpand(Builder $query, array $with): void
+    {
+        $plan = $this->makeExpansionPlan($with);
+        $query->with($plan->relationPaths())->afterQuery(function ($result) use ($plan) {
+            if ($result instanceof Collection) {
+                $plan->applyLoaded($result);
+            }
+            return $result;
+        });
+    }
+
+    /**
+     * Query scope: like scopeExpand, using the `expand` query param of the request.
+     */
+    public function scopeExpandFromRequest(Builder $query, Request $request): void
+    {
+        $this->scopeExpand($query, static::parseExpandQuery($request->query('expand')));
     }
 
     /**

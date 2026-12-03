@@ -14,7 +14,9 @@ use BadMethodCallException;
 use DomainException;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Database\Schema\Blueprint;
+use Carsdotcom\LaravelJsonModel\ExpansionPlan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 use LogicException;
@@ -320,19 +322,13 @@ class HasFieldExpansionTest extends BaseTestCase
 ", $queries));
     }
 
-    /**
-     * KNOWN LIMITATION, pinned so a change is deliberate.
-     * Deep expansion through a to-many *Eloquent* relation calls buildExpandedObject()
-     * on an Eloquent Collection, which has no such method.
-     * (A CollectionOfJsonModels does support it, see the tests above.)
-     */
-    public function testDotNotationThroughEloquentToManyRelationIsNotSupported(): void
+    public function testDotNotationThroughEloquentToManyRelationExpandsEachChild(): void
     {
         $owner = $this->makeOwner();
 
-        $this->expectException(BadMethodCallException::class);
-        $this->expectExceptionMessage('Collection::buildExpandedObject does not exist');
         $owner->buildExpandedObject(['pets.owner']);
+
+        self::assertSame('Pat', $owner->toArray()['pets'][0]['owner']['name']);
     }
 
     #[DataProvider('provideParseExpandQuerySuccess')]
@@ -394,5 +390,192 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertArrayHasKey('pets', $array);
         self::assertInstanceOf(Person::class, $owner->person);
         self::assertArrayHasKey('person', $array);
+    }
+
+    private function makeOwners(int $count): void
+    {
+        for ($i = 1; $i <= $count; $i++) {
+            $owner = Owner::create(['name' => "Owner {$i}", 'person' => ['first_name' => "P{$i}"]]);
+            $owner->pets()->createMany([['name' => "Rex {$i}"], ['name' => "Tom {$i}"]]);
+        }
+    }
+
+    /** @return array<string> the SQL of every query run by $callback */
+    private function queriesDuring(callable $callback): array
+    {
+        $queries = [];
+        $connection = Owner::getConnectionResolver()->connection();
+        $connection->listen(function ($query) use (&$queries) {
+            $queries[] = $query->sql;
+        });
+        $callback();
+        return $queries;
+    }
+
+    public function testListExpansionCostsAConstantNumberOfQueries(): void
+    {
+        $this->makeOwners(5);
+
+        $owners = null;
+        $queries = $this->queriesDuring(function () use (&$owners) {
+            $owners = Owner::query()->expand(['pets', 'shout_name', 'person'])->get();
+        });
+
+        self::assertCount(2, $queries, implode("\n", $queries));
+        self::assertCount(5, $owners);
+        self::assertCount(2, $owners->last()->toArray()['pets']);
+        self::assertSame('OWNER 5', $owners->last()->toArray()['shout_name']);
+        self::assertSame('P5', $owners->last()->toArray()['person']['first_name']);
+    }
+
+    public function testPaginatedListExpansionCostsAConstantNumberOfQueries(): void
+    {
+        $this->makeOwners(5);
+
+        $page = null;
+        $queries = $this->queriesDuring(function () use (&$page) {
+            $page = Owner::query()->expand(['pets'])->paginate(3);
+        });
+
+        // count, select, and one eager load for all pets on the page
+        self::assertCount(3, $queries, implode("\n", $queries));
+        self::assertCount(3, $page->items());
+        self::assertArrayHasKey('pets', $page->items()[2]->toArray());
+    }
+
+    public function testNestedListExpansionBatchesEveryLevel(): void
+    {
+        $this->makeOwners(4);
+
+        $owners = null;
+        $queries = $this->queriesDuring(function () use (&$owners) {
+            $owners = Owner::query()->expand(['pets.owner'])->get();
+        });
+
+        // owners, all their pets, all the pets' owners
+        self::assertCount(3, $queries, implode("\n", $queries));
+        self::assertSame('Owner 4', $owners->last()->toArray()['pets'][1]['owner']['name']);
+    }
+
+    public function testNestedMutatorsAreAppendedOnRelatedModelsInABatch(): void
+    {
+        $this->makeOwners(3);
+
+        $pets = null;
+        $queries = $this->queriesDuring(function () use (&$pets) {
+            $pets = Pet::query()->expand(['owner.shout_name'])->get();
+        });
+
+        self::assertCount(2, $queries, implode("\n", $queries));
+        self::assertSame('OWNER 3', $pets->last()->toArray()['owner']['shout_name']);
+    }
+
+    public function testExpandFromRequestScope(): void
+    {
+        $this->makeOwners(2);
+        $request = Request::create('/owners', 'GET', ['expand' => 'pets,shout_name']);
+
+        $owners = Owner::query()->expandFromRequest($request)->get();
+
+        self::assertArrayHasKey('pets', $owners->first()->toArray());
+        self::assertSame('OWNER 1', $owners->first()->toArray()['shout_name']);
+    }
+
+    public function testExpandScopeAppliesToASingleModelQuery(): void
+    {
+        $this->makeOwners(1);
+
+        $owner = Owner::query()->expand(['pets'])->first();
+
+        self::assertArrayHasKey('pets', $owner->toArray());
+    }
+
+    public function testExpandScopeLeavesNonModelResultsAlone(): void
+    {
+        $this->makeOwners(2);
+
+        self::assertSame(2, Owner::query()->expand(['pets'])->count());
+    }
+
+    public function testPlanValidatesWithoutRunningAnyQuery(): void
+    {
+        $queries = $this->queriesDuring(function () {
+            $plan = Owner::planExpansion(['pets', 'person', 'shout_name']);
+            self::assertInstanceOf(ExpansionPlan::class, $plan);
+            self::assertSame(['pets', 'person', 'shout_name'], $plan->requested);
+            self::assertSame(['pets'], $plan->relationPaths());
+        });
+        self::assertSame([], $queries);
+    }
+
+    public function testPlanRejectsNotPermittedFieldBeforeAnyQuery(): void
+    {
+        $queries = $this->queriesDuring(function () {
+            try {
+                Owner::planExpansion(['pets', 'secret']);
+                self::fail('Expected FieldNotExpandableException');
+            } catch (FieldNotExpandableException $e) {
+                self::assertSame('secret', $e->field);
+            }
+        });
+        self::assertSame([], $queries);
+    }
+
+    public function testPlanChecksThePermitListOfTheRelatedClass(): void
+    {
+        $this->expectException(FieldNotExpandableException::class);
+        $this->expectExceptionMessage('You are not allowed to expand secret');
+        Owner::planExpansion(['pets.secret']);
+    }
+
+    public function testPlanFromRequest(): void
+    {
+        $plan = Owner::planExpansionFromRequest(Request::create('/', 'GET', ['expand' => ['pets' => '*']]));
+
+        self::assertSame(['pets'], $plan->requested);
+    }
+
+    public function testRepeatedFieldsArePlannedOnce(): void
+    {
+        $plan = Owner::planExpansion(['pets', 'pets.owner', 'pets']);
+
+        self::assertSame(['pets'], $plan->requested);
+        self::assertSame(['pets.owner'], $plan->relationPaths());
+    }
+
+    public function testDotNotationThroughRelatedClassWithoutTheTraitThrows(): void
+    {
+        $model = new class extends Model {
+            use HasFieldExpansion;
+
+            protected $expandable = ['things'];
+
+            public function things()
+            {
+                return $this->hasMany(DatabaseNotification::class);
+            }
+        };
+
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('does not use HasFieldExpansion');
+        $model->buildExpandedObject(['things.anything']);
+    }
+
+    public function testDotNotationThroughAMethodThatIsNotARelationThrows(): void
+    {
+        $model = new class extends Model {
+            use HasFieldExpansion;
+
+            protected $expandable = ['helper'];
+
+            public function helper()
+            {
+                return 'not a relation';
+            }
+        };
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Field [helper] in expandable config array is not valid.');
+        $model->buildExpandedObject(['helper.anything']);
     }
 }
