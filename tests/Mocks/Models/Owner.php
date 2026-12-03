@@ -11,6 +11,7 @@ namespace Tests\Mocks\Models;
 
 use Carsdotcom\LaravelJsonModel\Traits\HasFieldExpansion;
 use Carsdotcom\LaravelJsonModel\Traits\HasJsonModelAttributes;
+use Carsdotcom\LaravelJsonModel\CollectionOfJsonModels;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -26,12 +27,13 @@ class Owner extends Model
     protected $table = 'owners';
     public $timestamps = false;
     protected $guarded = [];
-    protected $casts = ['person' => 'array'];
+    protected $casts = ['person' => 'array', 'data' => 'array'];
 
-    protected $expandable = ['pets', 'shout_name', 'person', 'missing'];
+    protected $expandable = ['pets', 'shout_name', 'person', 'missing', 'vehicles'];
 
     protected $jsonModelAttributes = [
         'person' => [Person::class, 'person'],
+        'vehicles' => [ExpandableVehicle::class, 'data', 'vehicles', CollectionOfJsonModels::IS_A, 'vin'],
     ];
 
     public function pets(): HasMany

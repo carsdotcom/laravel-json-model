@@ -33,6 +33,7 @@ class HasFieldExpansionTest extends BaseTestCase
             $table->id();
             $table->string('name');
             $table->json('person')->nullable();
+            $table->json('data')->nullable();
         });
         Schema::create('pets', function (Blueprint $table) {
             $table->id();
@@ -46,6 +47,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = Owner::create([
             'name' => 'Pat',
             'person' => ['first_name' => 'Pat', 'address' => ['country' => 'US']],
+            'data' => ['vehicles' => [['vin' => '1HGCM82633A004352']]],
         ]);
         $owner->pets()->create(['name' => 'Rex']);
         return $owner->fresh();
@@ -219,6 +221,38 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertSame('Pat', $array['owner']['person']['first_name']);
     }
 
+    public function testExpandsJsonModelCollectionAttribute(): void
+    {
+        $owner = $this->makeOwner();
+
+        $owner->buildExpandedObject(['vehicles']);
+
+        self::assertCount(1, $owner->vehicles);
+    }
+
+    /**
+     * CollectionOfJsonModels::buildExpandedObject() forwards to each item,
+     * so dot-notation through a collection of JsonModels works.
+     */
+    public function testDotNotationThroughJsonModelCollectionExpandsEachItem(): void
+    {
+        $owner = $this->makeOwner();
+
+        $owner->buildExpandedObject(['vehicles.label']);
+
+        self::assertSame('Vehicle 1HGCM82633A004352', $owner->vehicles->first()->label);
+        self::assertSame('Vehicle 1HGCM82633A004352', $owner->vehicles->first()->toArray()['label']);
+    }
+
+    public function testDotNotationThroughJsonModelCollectionValidatesItemPermitList(): void
+    {
+        $owner = $this->makeOwner();
+
+        $this->expectException(FieldNotExpandableException::class);
+        $this->expectExceptionMessage('You are not allowed to expand secret');
+        $owner->buildExpandedObject(['vehicles.secret']);
+    }
+
     public function testDotNotationStillValidatesPermitList(): void
     {
         $pet = $this->makeOwner()->pets()->first();
@@ -257,9 +291,11 @@ class HasFieldExpansionTest extends BaseTestCase
 
     /**
      * KNOWN LIMITATION, pinned so a change is deliberate.
-     * Deep expansion through a to-many relation calls buildExpandedObject() on a Collection.
+     * Deep expansion through a to-many *Eloquent* relation calls buildExpandedObject()
+     * on an Eloquent Collection, which has no such method.
+     * (A CollectionOfJsonModels does support it, see the tests above.)
      */
-    public function testDotNotationThroughToManyRelationIsNotSupported(): void
+    public function testDotNotationThroughEloquentToManyRelationIsNotSupported(): void
     {
         $owner = $this->makeOwner();
 
