@@ -66,7 +66,7 @@ trait HasFieldExpansion
              */
             if ($this->hasGetMutator($requestedToExpand) || $this->hasAttributeMutator($requestedToExpand)) {
                 $getMutatorAttributes[] = $requestedToExpand;
-            } elseif ($this->getRelationValue($requestedToExpand)) {
+            } elseif ($this->isRelation($requestedToExpand)) {
                 $relations[] = $requestedToExpand;
             } elseif (
                 (new ClassUsesTrait())($this, HasJsonModelAttributes::class) &&

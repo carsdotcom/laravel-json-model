@@ -276,17 +276,47 @@ class HasFieldExpansionTest extends BaseTestCase
     }
 
     /**
-     * KNOWN LIMITATION, pinned so a change is deliberate.
-     * A permitted relation that resolves to null (or an empty to-one) is falsy,
-     * so it falls through the relation branch and ends up as a LogicException.
+     * A permitted to-one relation with no related row is still a relation.
+     * It expands to null, it is not a configuration error.
      */
-    public function testRelationThatResolvesToNullIsTreatedAsInvalidField(): void
+    public function testRelationThatResolvesToNullExpandsToNull(): void
     {
         $pet = Pet::create(['owner_id' => 999, 'name' => 'Orphan']);
 
-        $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Field [owner] in expandable config array is not valid.');
         $pet->buildExpandedObject(['owner']);
+
+        self::assertTrue($pet->relationLoaded('owner'));
+        self::assertNull($pet->owner);
+        self::assertArrayHasKey('owner', $pet->toArray());
+        self::assertNull($pet->toArray()['owner']);
+    }
+
+    public function testNothingIsLoadedWhenALaterFieldIsNotPermitted(): void
+    {
+        $owner = $this->makeOwner();
+
+        try {
+            $owner->buildExpandedObject(['pets', 'secret']);
+            self::fail('Expected FieldNotExpandableException');
+        } catch (FieldNotExpandableException) {
+            self::assertFalse($owner->relationLoaded('pets'));
+        }
+    }
+
+    public function testRelationIsQueriedOnlyOnce(): void
+    {
+        $owner = $this->makeOwner();
+        $queries = [];
+        Owner::getConnectionResolver()
+            ->connection()
+            ->listen(function ($query) use (&$queries) {
+                $queries[] = $query->sql;
+            });
+
+        $owner->buildExpandedObject(['pets']);
+
+        self::assertCount(1, $queries, implode("
+", $queries));
     }
 
     /**
