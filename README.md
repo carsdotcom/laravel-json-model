@@ -30,7 +30,12 @@ $owner->buildExpandedObjectFromRequest($request); // or ->buildExpandedObject(['
 
 - The permit list is required and is a security feature. A model with no list throws `DomainException`.
 - Each permitted field must be a relation (loaded), a mutator (appended), or a JsonModel attribute.
-- A field outside the list throws `FieldNotExpandableException`, an `HttpException` with status 400.
+- Bad input from the caller is an HTTP 400, never a 500:
+  - A field outside the permit list throws `FieldNotExpandableException`. Its message names the permitted fields.
+    The permit list is static and does not depend on the caller, so list it in your API description too.
+  - A malformed `expand` param (`expand[a]=b`, `expand[]=x`, `expand[a][b]=*`) throws `InvalidExpandQueryException`.
+  - Spaces around names are ignored: `?expand=a, b` is `a` and `b`.
+- A bad permit list or model setup is a developer mistake and throws a `DomainException` or `LogicException`.
 - A permitted to-one relation with no related row expands to `null`.
 - Dot notation works through to-one and to-many relations (each related model must use the trait and has its own
   permit list) and through a `CollectionOfJsonModels` (each item must use the trait).
@@ -48,16 +53,22 @@ Owner::query()->expandFromRequest($request)->get();
 ### Validate before you query
 
 `expansionPlan()` checks the requested fields against the permit lists, with no model data and no queries.
-It throws `FieldNotExpandableException` for a field that is not permitted.
-Use it to reject bad input early, or to see which fields were asked for (`$plan->requested`),
-for example to add an aggregate such as `withMax()` to your own query only when it is needed:
+It throws `FieldNotExpandableException` for a field that is not permitted, including children of relations and
+JsonModel attributes. Use it to reject bad input early, or to see which fields were asked for with
+`$plan->has('field')` (or `$plan->requested`), for example to add an aggregate such as `withMax()` to your own query
+only when it is needed. Pass the same plan to the scope so the request is planned once:
 
 ```php
 $plan = Owner::expansionPlanFromRequest($request);
-if (in_array('last_call_at', $plan->requested, true)) {
-    $query->withMax('calls', 'updated_at');
+$query = Owner::query();
+if ($plan->has('last_call_at')) {
+    $query->withMax('calls as last_call_at', 'updated_at');
 }
+$page = $query->expand($plan)->paginate(500);
 ```
+
+Planning creates an empty instance with `new static()`, like Laravel's own `static::query()`,
+so the model must be constructible without arguments.
 
 Not supported:
 - Mutators that run their own query still run once per row. Preload the data in your query (for example

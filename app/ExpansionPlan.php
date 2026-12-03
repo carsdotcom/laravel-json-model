@@ -15,10 +15,12 @@ namespace Carsdotcom\LaravelJsonModel;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use LogicException;
 
 final class ExpansionPlan
 {
     /**
+     * @param class-string $modelClass  the model this plan was made for
      * @param array<string> $requested  every top-level field the caller asked for, once each
      * @param array<string, ExpansionPlan|null> $relations  relation => plan for the related class (null if no children)
      * @param array<string> $appends  mutators to append
@@ -26,12 +28,21 @@ final class ExpansionPlan
      * @param array<string, array<string>> $deep  mutator or JsonModel field => children to expand on the value
      */
     public function __construct(
+        public readonly string $modelClass,
         public readonly array $requested,
         public readonly array $relations,
         public readonly array $appends,
         public readonly array $jsonModelAttributes,
         public readonly array $deep,
     ) {
+    }
+
+    /**
+     * Was this top-level field requested?
+     */
+    public function has(string $field): bool
+    {
+        return in_array($field, $this->requested, true);
     }
 
     /**
@@ -85,7 +96,17 @@ final class ExpansionPlan
                 $model->withJsonModelAttributes($this->jsonModelAttributes);
             }
             foreach ($this->deep as $field => $children) {
-                $model->{$field}?->buildExpandedObject($children);
+                $value = $model->{$field};
+                if ($value === null) {
+                    continue;
+                }
+                if (!method_exists($value, 'buildExpandedObject')) {
+                    throw new LogicException(
+                        "Field [{$field}] in expandable config array cannot be expanded deeper, " .
+                            'its value does not use HasFieldExpansion.',
+                    );
+                }
+                $value->buildExpandedObject($children);
             }
         }
 

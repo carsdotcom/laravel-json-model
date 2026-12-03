@@ -20,6 +20,7 @@ declare(strict_types=1);
 namespace Carsdotcom\LaravelJsonModel\Traits;
 
 use Carsdotcom\LaravelJsonModel\Exceptions\FieldNotExpandableException;
+use Carsdotcom\LaravelJsonModel\Exceptions\InvalidExpandQueryException;
 use Carsdotcom\LaravelJsonModel\ExpansionPlan;
 use Carsdotcom\LaravelJsonModel\Helpers\ClassUsesTrait;
 use DomainException;
@@ -72,7 +73,7 @@ trait HasFieldExpansion
             }
 
             if (!in_array($requestedToExpand, $expandable, true)) {
-                throw new FieldNotExpandableException($requestedToExpand);
+                throw new FieldNotExpandableException($requestedToExpand, $expandable);
             }
 
             if (in_array($requestedToExpand, $requested, true)) {
@@ -96,6 +97,16 @@ trait HasFieldExpansion
 
         $deep = [];
         foreach ($children as $field => $grandchildren) {
+            if (in_array($field, $jsonModelAttributes, true)) {
+                // Check the children now, so bad input fails before any query runs.
+                $type = $this->isJsonModelAttribute($field)[0];
+                if (!(new ClassUsesTrait())($type, __TRAIT__)) {
+                    throw new DomainException(
+                        $type . ' does not use HasFieldExpansion, so ' . $field . ' cannot be expanded deeper.',
+                    );
+                }
+                (new $type())->makeExpansionPlan($grandchildren);
+            }
             if (!array_key_exists($field, $relations)) {
                 $deep[$field] = $grandchildren;
                 continue;
@@ -113,11 +124,13 @@ trait HasFieldExpansion
             $relations[$field] = $related->makeExpansionPlan($grandchildren);
         }
 
-        return new ExpansionPlan($requested, $relations, $appends, $jsonModelAttributes, $deep);
+        return new ExpansionPlan(static::class, $requested, $relations, $appends, $jsonModelAttributes, $deep);
     }
 
     /**
      * Static version of makeExpansionPlan, for validating input before there is a model.
+     * It creates an empty instance with `new static()` (like Laravel's own `static::query()`),
+     * so the model must be constructible without arguments.
      * @param array<string> $with
      */
     public static function expansionPlan(array $with): ExpansionPlan
@@ -140,12 +153,18 @@ trait HasFieldExpansion
      *
      *   Owner::query()->expand(['pets', 'shout_name'])->paginate(500);
      *
+     * Pass a plan you already made (to inspect it first) to avoid planning twice.
+     *
      * @param Builder $query
-     * @param array<string> $with  of properties, including nested properties with dot-notation
+     * @param array<string>|ExpansionPlan $with  properties (including nested ones with dot-notation), or a plan
+     * @throws LogicException if the plan was made for a different model class
      */
-    public function scopeExpand(Builder $query, array $with): void
+    public function scopeExpand(Builder $query, array|ExpansionPlan $with): void
     {
-        $plan = $this->makeExpansionPlan($with);
+        $plan = $with instanceof ExpansionPlan ? $with : $this->makeExpansionPlan($with);
+        if ($plan->modelClass !== static::class) {
+            throw new LogicException("This expansion plan is for {$plan->modelClass}, not " . static::class . '.');
+        }
         $query->with($plan->relationPaths())->afterQuery(function ($result) use ($plan) {
             if ($result instanceof Collection) {
                 $plan->applyLoaded($result);
@@ -194,8 +213,8 @@ trait HasFieldExpansion
      * or like
      * ?expand[person]=*&expand[vehicle]=*
      * @param string|array|null $expand
-     * @return array  fields to expand (both examples return ['person','vehicle'])
-     * @throws DomainException if an array form has a value other than '*'
+     * @return array<string>  fields to expand (both examples return ['person','vehicle'])
+     * @throws InvalidExpandQueryException (HTTP 400) if the value is not one of those forms
      */
     public static function parseExpandQuery(string|array|null $expand): array
     {
@@ -203,13 +222,21 @@ trait HasFieldExpansion
 
         if (is_array($expand)) {
             foreach ($expand as $field => $columns) {
+                if (is_int($field)) {
+                    throw new InvalidExpandQueryException('expand[] needs a field name');
+                }
                 if ($columns !== '*') {
-                    throw new DomainException("Column type of [{$columns}] is not yet implemented.");
+                    throw new InvalidExpandQueryException("expand[{$field}] must be *");
                 }
                 $with[] = $field;
             }
         } elseif (is_string($expand)) {
-            $with = array_filter(explode(',', $expand));
+            foreach (explode(',', $expand) as $field) {
+                $field = trim($field);
+                if ($field !== '') {
+                    $with[] = $field;
+                }
+            }
         }
 
         return $with;
