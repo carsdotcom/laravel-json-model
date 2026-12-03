@@ -2,23 +2,21 @@
 
 /**
  * A caller asked to expand a field that the model does not permit.
- *
- * This is deliberately not an HttpException. The right HTTP status depends on the consuming
- * service (some answer 400 for bad input, some answer 403), so each consumer maps it.
- * For example, catch it in the exception handler and render the status your API uses.
+ * That is bad input from the caller, so it is an HTTP 400.
  */
 
 declare(strict_types=1);
 
 namespace Carsdotcom\LaravelJsonModel\Exceptions;
 
-use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
-class FieldNotExpandableException extends RuntimeException
+class FieldNotExpandableException extends HttpException
 {
     public function __construct(
         public readonly string $field,
     ) {
-        parent::__construct('You are not allowed to expand ' . $field);
+        parent::__construct(Response::HTTP_BAD_REQUEST, 'You are not allowed to expand ' . $field);
     }
 }

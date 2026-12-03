@@ -106,6 +106,7 @@ class HasFieldExpansionTest extends BaseTestCase
         } catch (FieldNotExpandableException $e) {
             self::assertSame('You are not allowed to expand money', $e->getMessage());
             self::assertSame('money', $e->field);
+            self::assertSame(400, $e->getStatusCode());
         }
     }
 

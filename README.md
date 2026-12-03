@@ -31,6 +31,11 @@ $owner->buildExpandedObjectFromRequest($request); // or ->buildExpandedObject(['
 - The permit list is required and is a security feature. A model with no list throws `DomainException`.
 - Each permitted field must be a relation (loaded), a mutator (appended), or a JsonModel attribute.
 - Dot notation (`pet.owner`) expands through a to-one relation. Each level checks its own permit list.
-- A field outside the list throws `FieldNotExpandableException`. It is not an HTTP exception, because the right
-  status depends on your API. Catch it in your exception handler and render the status you use.
-- This works on one model. For a list of models, loading per row costs one query per row.
+- A field outside the list throws `FieldNotExpandableException`, an `HttpException` with status 400.
+- A permitted to-one relation with no related row expands to `null`.
+- Dot notation works through a `CollectionOfJsonModels` (each item must use the trait).
+
+Not supported today:
+- Dot notation through an Eloquent to-many relation (`pets.owner`). It throws `BadMethodCallException`.
+- Expanding a list of models in one batch. Calling `buildExpandedObject()` on each model loads
+  relations once per model, which is one query per row.
