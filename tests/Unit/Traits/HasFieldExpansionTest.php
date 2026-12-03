@@ -56,7 +56,7 @@ class HasFieldExpansionTest extends BaseTestCase
         return $owner->fresh();
     }
 
-    public function testPermitListPropertyIsRequired(): void
+    public function testPermitListConstantIsRequired(): void
     {
         $model = new class {
             use HasFieldExpansion;
@@ -64,21 +64,9 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage(
-            class_basename($model) . ' must define an array for property `expandable` or constant `EXPANDABLE`',
+            class_basename($model) .
+                ' must define `public const EXPANDABLE`, an array of non-empty strings, but does not define it',
         );
-        $model->buildExpandedObject([]);
-    }
-
-    public function testPermitListPropertyMustBeArray(): void
-    {
-        $model = new class {
-            use HasFieldExpansion;
-
-            protected $expandable = 'not an array';
-        };
-
-        $this->expectException(DomainException::class);
-        $this->expectExceptionMessage('must define an array for property `expandable` or constant `EXPANDABLE`');
         $model->buildExpandedObject([]);
     }
 
@@ -91,8 +79,61 @@ class HasFieldExpansionTest extends BaseTestCase
         };
 
         $this->expectException(DomainException::class);
-        $this->expectExceptionMessage('must define an array for property `expandable` or constant `EXPANDABLE`');
+        $this->expectExceptionMessage('but is not an array');
         $model->buildExpandedObject([]);
+    }
+
+    #[DataProvider('provideInvalidPermitListEntries')]
+    public function testPermitListEntriesMustBeNonEmptyStrings(object $model): void
+    {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('but has an entry that is not a non-empty string');
+        $model::getPermittedExpands();
+    }
+
+    public static function provideInvalidPermitListEntries(): iterable
+    {
+        return [
+            'int entry' => [
+                new class {
+                    use HasFieldExpansion;
+
+                    public const EXPANDABLE = ['ok', 5];
+                },
+            ],
+            'empty string entry' => [
+                new class {
+                    use HasFieldExpansion;
+
+                    public const EXPANDABLE = ['ok', ''];
+                },
+            ],
+            'nested array entry' => [
+                new class {
+                    use HasFieldExpansion;
+
+                    public const EXPANDABLE = [['ok']];
+                },
+            ],
+        ];
+    }
+
+    public function testOldExpandablePropertyGetsAMigrationHint(): void
+    {
+        $model = new class {
+            use HasFieldExpansion;
+
+            protected $expandable = ['pets'];
+        };
+
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('The `$expandable` property is no longer supported, rename it to a constant');
+        $model->buildExpandedObject([]);
+    }
+
+    public function testPermittedExpandsCanBeReadStaticallyWithoutAnInstance(): void
+    {
+        self::assertSame(['pets', 'shout_name', 'person', 'missing', 'vehicles'], Owner::getPermittedExpands());
     }
 
     public function testNotPermittedFieldThrows(): void
@@ -100,7 +141,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['cars'];
+            public const EXPANDABLE = ['cars'];
         };
 
         try {
@@ -119,7 +160,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['cars'];
+            public const EXPANDABLE = ['cars'];
         };
 
         $this->expectException(FieldNotExpandableException::class);
@@ -142,7 +183,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['magic'];
+            public const EXPANDABLE = ['magic'];
 
             public function getMagicAttribute()
             {
@@ -156,30 +197,12 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertSame(['magic' => 'Mike'], $model->toArray());
     }
 
-    public function testExpandsGetMutatorWithConstantPermitList(): void
-    {
-        $model = new class extends Model {
-            use HasFieldExpansion;
-
-            public const EXPANDABLE = ['magic'];
-
-            public function getMagicAttribute()
-            {
-                return 'Mike';
-            }
-        };
-
-        $model->buildExpandedObject(['magic']);
-
-        self::assertSame(['magic' => 'Mike'], $model->toArray());
-    }
-
     public function testExpandsAttributeClassMutator(): void
     {
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['magic'];
+            public const EXPANDABLE = ['magic'];
 
             public function magic(): Attribute
             {
@@ -276,7 +299,7 @@ class HasFieldExpansionTest extends BaseTestCase
         };
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Field [foo] in expandable config array is not valid.');
+        $this->expectExceptionMessage('Field [foo] in EXPANDABLE is not valid.');
         $model->buildExpandedObject(['foo']);
     }
 
@@ -390,7 +413,7 @@ class HasFieldExpansionTest extends BaseTestCase
             use HasFieldExpansion;
 
             public array $received = [];
-            protected $expandable = [];
+            public const EXPANDABLE = [];
 
             public function buildExpandedObject(array $with): self
             {
@@ -575,7 +598,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['things'];
+            public const EXPANDABLE = ['things'];
 
             public function things()
             {
@@ -593,7 +616,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['helper'];
+            public const EXPANDABLE = ['helper'];
 
             public function helper()
             {
@@ -602,7 +625,7 @@ class HasFieldExpansionTest extends BaseTestCase
         };
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Field [helper] in expandable config array is not valid.');
+        $this->expectExceptionMessage('Field [helper] in EXPANDABLE is not valid.');
         $model->buildExpandedObject(['helper.anything']);
     }
 
@@ -666,7 +689,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = $this->makeOwner();
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Field [shout_name] in expandable config array cannot be expanded deeper');
+        $this->expectExceptionMessage('Field [shout_name] in EXPANDABLE cannot be expanded deeper');
         $owner->buildExpandedObject(['shout_name.anything']);
     }
 
@@ -675,7 +698,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $model = new class extends Model {
             use HasFieldExpansion;
 
-            protected $expandable = ['nothing'];
+            public const EXPANDABLE = ['nothing'];
 
             public function getNothingAttribute()
             {

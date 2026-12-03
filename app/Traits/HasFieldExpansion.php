@@ -4,8 +4,9 @@
  * Adds the ability to expand a model.
  * This trait allows us to specify keys of relations and attributes and have them get loaded onto the model.
  *
- * The model must have an `expandable` property or `EXPANDABLE` constant that lists the properties
- * that are allowed to be expanded.
+ * The model must declare `public const EXPANDABLE = ['field', ...]`, the fields that are allowed to be expanded.
+ * It is a constant (not a property) so an OpenAPI attribute can use it, for example
+ * `new OA\Items(enum: Owner::EXPANDABLE)`, and the docs and the permit list cannot drift apart.
  * The permit list is an important security feature. Without it, a caller could expand any relation
  * (for example `account.credentials`) and leak data that was never meant to be returned.
  *
@@ -91,7 +92,7 @@ trait HasFieldExpansion
             ) {
                 $jsonModelAttributes[] = $requestedToExpand;
             } else {
-                throw new LogicException("Field [{$requestedToExpand}] in expandable config array is not valid.");
+                throw new LogicException("Field [{$requestedToExpand}] in EXPANDABLE is not valid.");
             }
         }
 
@@ -113,7 +114,7 @@ trait HasFieldExpansion
             }
             $relation = $this->{$field}();
             if (!$relation instanceof Relation) {
-                throw new LogicException("Field [{$field}] in expandable config array is not valid.");
+                throw new LogicException("Field [{$field}] in EXPANDABLE is not valid.");
             }
             $related = $relation->getRelated();
             if (!(new ClassUsesTrait())($related, __TRAIT__)) {
@@ -182,19 +183,31 @@ trait HasFieldExpansion
     }
 
     /**
-     * @return array<string> of permitted expand properties names
-     * @throws DomainException if the class implementing this trait does not have a config constant or property
+     * @return array<string> of permitted expand field names (the EXPANDABLE constant)
+     * @throws DomainException if the class implementing this trait does not define EXPANDABLE as an array
+     *                         of non-empty strings
      */
-    public function getPermittedExpands(): array
+    public static function getPermittedExpands(): array
     {
-        if (property_exists($this, 'expandable') && is_array($this->expandable)) {
-            return $this->expandable;
+        $problem = null;
+        if (!defined(static::class . '::EXPANDABLE')) {
+            $problem = 'does not define it';
+        } elseif (!is_array(static::EXPANDABLE)) {
+            $problem = 'is not an array';
+        } elseif (array_filter(static::EXPANDABLE, fn($field) => !is_string($field) || $field === '')) {
+            $problem = 'has an entry that is not a non-empty string';
         }
-        if (defined(static::class . '::EXPANDABLE') && is_array($this::EXPANDABLE)) {
-            return $this::EXPANDABLE;
+        if ($problem === null) {
+            return static::EXPANDABLE;
         }
+
         throw new DomainException(
-            static::class . ' must define an array for property `expandable` or constant `EXPANDABLE`',
+            static::class .
+                ' must define `public const EXPANDABLE`, an array of non-empty strings, but ' .
+                $problem .
+                (property_exists(static::class, 'expandable')
+                    ? '. The `$expandable` property is no longer supported, rename it to a constant'
+                    : ''),
         );
     }
 

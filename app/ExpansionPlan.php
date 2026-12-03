@@ -102,7 +102,7 @@ final class ExpansionPlan
                 }
                 if (!method_exists($value, 'buildExpandedObject')) {
                     throw new LogicException(
-                        "Field [{$field}] in expandable config array cannot be expanded deeper, " .
+                        "Field [{$field}] in EXPANDABLE cannot be expanded deeper, " .
                             'its value does not use HasFieldExpansion.',
                     );
                 }

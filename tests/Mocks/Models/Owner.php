@@ -29,7 +29,7 @@ class Owner extends Model
     protected $guarded = [];
     protected $casts = ['person' => 'array', 'data' => 'array'];
 
-    protected $expandable = ['pets', 'shout_name', 'person', 'missing', 'vehicles'];
+    public const EXPANDABLE = ['pets', 'shout_name', 'person', 'missing', 'vehicles'];
 
     protected $jsonModelAttributes = [
         'person' => [Person::class, 'person'],

@@ -14,7 +14,7 @@ For now, you will need to add the following for events to work properly.
 ## Field expansion (`HasFieldExpansion`)
 
 Lets an API caller opt in to extra fields with `?expand=a,b` (or `?expand[a]=*`).
-Add the trait to a model and list what callers may expand:
+Add the trait to a model and list what callers may expand in a constant:
 
 ```php
 class Owner extends Model
@@ -22,13 +22,17 @@ class Owner extends Model
     use HasFieldExpansion;
     use HasJsonModelAttributes; // only if you expand JsonModel attributes
 
-    protected $expandable = ['pets', 'shout_name', 'person']; // or `const EXPANDABLE`
+    public const EXPANDABLE = ['pets', 'shout_name', 'person'];
 }
 
 $owner->buildExpandedObjectFromRequest($request); // or ->buildExpandedObject(['pets'])
 ```
 
-- The permit list is required and is a security feature. A model with no list throws `DomainException`.
+- `EXPANDABLE` is required, and it is the only way to declare the permit list. It must be an array of non-empty
+  strings, or the first use throws a `DomainException`. It is a security feature: without it a caller could expand
+  any relation and leak data that was never meant to be returned.
+- It is a constant, not a property, so an OpenAPI attribute can read it (see below). The docs and the permit list
+  cannot drift apart.
 - Each permitted field must be a relation (loaded), a mutator (appended), or a JsonModel attribute.
 - Bad input from the caller is an HTTP 400, never a 500:
   - A field outside the permit list throws `FieldNotExpandableException`. Its message names the permitted fields.
@@ -39,6 +43,42 @@ $owner->buildExpandedObjectFromRequest($request); // or ->buildExpandedObject(['
 - A permitted to-one relation with no related row expands to `null`.
 - Dot notation works through to-one and to-many relations (each related model must use the trait and has its own
   permit list) and through a `CollectionOfJsonModels` (each item must use the trait).
+
+### Documenting `expand` in OpenAPI
+
+`EXPANDABLE` is designed to feed an [swagger-php](https://zircote.github.io/swagger-php/) `OA\Parameter`.
+Attribute arguments must be constant expressions, which is why the permit list is a constant.
+Define the parameter once and reference it from each operation that supports `expand`:
+
+```php
+use OpenApi\Attributes as OA;
+
+#[
+    OA\Parameter(
+        parameter: 'OwnerExpandParameter',
+        name: 'expand',
+        description: 'Expand one or more related fields on this Owner. Takes a comma separated list like expand=pets,person. '
+            . 'Dot notation expands inside a field, like expand=pets.owner.',
+        in: 'query',
+        required: false,
+        schema: new OA\Schema(type: 'array', items: new OA\Items(enum: Owner::EXPANDABLE)),
+        style: 'form',
+        explode: false,
+    ),
+]
+class ApiController extends Controller
+{
+}
+
+// On each operation:
+//     parameters: [new OA\Parameter(ref: '#/components/parameters/OwnerExpandParameter')],
+```
+
+`style: 'form'` with `explode: false` is what makes clients send one comma separated value, `?expand=pets,person`,
+which is what `parseExpandQuery()` reads. With OpenAPI's default for `form` (`explode: true`), a client sends
+`?expand=pets&expand=person`. PHP keeps only the last repeated key, so only `person` would expand.
+The `enum` lists the top level fields. Mention dot notation in the description, as above.
+This library does not depend on swagger-php. The sample is documentation only.
 
 ### Lists: expand in a constant number of queries
 
