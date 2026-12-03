@@ -47,13 +47,13 @@ Owner::query()->expandFromRequest($request)->get();
 
 ### Validate before you query
 
-`planExpansion()` checks the requested fields against the permit lists, with no model data and no queries.
+`expansionPlan()` checks the requested fields against the permit lists, with no model data and no queries.
 It throws `FieldNotExpandableException` for a field that is not permitted.
 Use it to reject bad input early, or to see which fields were asked for (`$plan->requested`),
 for example to add an aggregate such as `withMax()` to your own query only when it is needed:
 
 ```php
-$plan = Owner::planExpansionFromRequest($request);
+$plan = Owner::expansionPlanFromRequest($request);
 if (in_array('last_call_at', $plan->requested, true)) {
     $query->withMax('calls', 'updated_at');
 }

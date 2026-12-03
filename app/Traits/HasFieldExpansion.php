@@ -120,7 +120,7 @@ trait HasFieldExpansion
      * Static version of makeExpansionPlan, for validating input before there is a model.
      * @param array<string> $with
      */
-    public static function planExpansion(array $with): ExpansionPlan
+    public static function expansionPlan(array $with): ExpansionPlan
     {
         return (new static())->makeExpansionPlan($with);
     }
@@ -128,9 +128,9 @@ trait HasFieldExpansion
     /**
      * Plan the expansion of the `expand` query param of the request.
      */
-    public static function planExpansionFromRequest(Request $request): ExpansionPlan
+    public static function expansionPlanFromRequest(Request $request): ExpansionPlan
     {
-        return static::planExpansion(static::parseExpandQuery($request->query('expand')));
+        return static::expansionPlan(static::parseExpandQuery($request->query('expand')));
     }
 
     /**
