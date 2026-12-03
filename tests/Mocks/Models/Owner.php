@@ -1,0 +1,51 @@
+<?php
+
+/**
+ * An Eloquent model that exercises every kind of expandable field:
+ * a relation (pets), a mutator (shout_name), and a JsonModelAttribute (person).
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Mocks\Models;
+
+use Carsdotcom\LaravelJsonModel\Traits\HasFieldExpansion;
+use Carsdotcom\LaravelJsonModel\Traits\HasJsonModelAttributes;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * @property string $name
+ * @property Person $person
+ */
+class Owner extends Model
+{
+    use HasFieldExpansion;
+    use HasJsonModelAttributes;
+
+    protected $table = 'owners';
+    public $timestamps = false;
+    protected $guarded = [];
+    protected $casts = ['person' => 'array'];
+
+    protected $expandable = ['pets', 'shout_name', 'person', 'missing'];
+
+    protected $jsonModelAttributes = [
+        'person' => [Person::class, 'person'],
+    ];
+
+    public function pets(): HasMany
+    {
+        return $this->hasMany(Pet::class);
+    }
+
+    public function missing(): HasMany
+    {
+        return $this->hasMany(Pet::class)->whereRaw('1 = 0');
+    }
+
+    public function getShoutNameAttribute(): string
+    {
+        return strtoupper($this->name);
+    }
+}
