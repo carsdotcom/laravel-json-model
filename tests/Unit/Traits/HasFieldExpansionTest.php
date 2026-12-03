@@ -710,4 +710,32 @@ class HasFieldExpansionTest extends BaseTestCase
 
         self::assertSame(['nothing' => null], $model->toArray());
     }
+
+    /**
+     * Expanding again on the same instance reloads, so data changed in between is not stale.
+     */
+    public function testExpandingTwiceOnOneInstanceReloadsRelations(): void
+    {
+        $owner = Owner::create(['name' => 'Pat']);
+
+        $owner->buildExpandedObject(['pets']);
+        self::assertSame([], $owner->toArray()['pets']);
+
+        $owner->pets()->create(['name' => 'Rex']);
+        $owner->buildExpandedObject(['pets']);
+
+        self::assertCount(1, $owner->toArray()['pets']);
+    }
+
+    public function testExpandingTwiceReloadsNestedRelations(): void
+    {
+        $pet = $this->makeOwner()->pets()->first();
+        $pet->buildExpandedObject(['owner.pets']);
+        self::assertCount(1, $pet->toArray()['owner']['pets']);
+
+        $pet->owner->pets()->create(['name' => 'Fido']);
+        $pet->buildExpandedObject(['owner.pets']);
+
+        self::assertCount(2, $pet->toArray()['owner']['pets']);
+    }
 }

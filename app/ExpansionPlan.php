@@ -67,6 +67,8 @@ final class ExpansionPlan
 
     /**
      * Eager load every relation for all the models in one query each, then expand everything else.
+     * Relations are always reloaded (load, not loadMissing), so expanding the same model twice
+     * returns fresh data even if it changed in between.
      * @param iterable<Model> $models
      */
     public function apply(iterable $models): void
@@ -74,7 +76,7 @@ final class ExpansionPlan
         $models = $models instanceof EloquentCollection ? $models : new EloquentCollection($models);
         $paths = $this->relationPaths();
         if ($paths) {
-            $models->loadMissing($paths);
+            $models->load($paths);
         }
         $this->applyLoaded($models);
     }
