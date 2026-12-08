@@ -157,22 +157,11 @@ trait HasFieldExpansion
     }
 
     /**
-     * Static version of makeExpansionPlan, for validating input before there is a model.
-     * It creates an empty instance with `new static()` (like Laravel's own `static::query()`),
-     * so the model must be constructible without arguments.
-     * @param array<string> $with
-     */
-    public static function expansionPlan(array $with): ExpansionPlan
-    {
-        return (new static())->makeExpansionPlan($with);
-    }
-
-    /**
      * Plan the expansion of the `expand` query param of the request.
      */
     public static function expansionPlanFromRequest(Request $request): ExpansionPlan
     {
-        return static::expansionPlan(static::parseExpandQuery($request->query('expand')));
+        return (new static())->makeExpansionPlan(static::parseExpandQuery($request->query('expand')));
     }
 
     /**
