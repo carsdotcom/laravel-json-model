@@ -13,8 +13,12 @@ For now, you will need to add the following for events to work properly.
 
 ## Field expansion (`HasFieldExpansion`)
 
-Lets an API return more of a model than its default shape: relations, computed fields, and JsonModel attributes.
-The caller can ask for them with `?expand=a,b`, or the endpoint can always include them.
+Lets an API return more of a model than its default shape. The caller can ask for extra fields with `?expand=a,b`,
+or the endpoint can always include them.
+
+This is designed for JsonModel attributes, where expansion is basically free (typically decoding a column and
+hydrating the model). We found it so useful that it also works with normal Laravel relations and attribute mutators
+(computed fields). Those can cost queries, so see "Known performance gaps" below.
 
 ### Declare what may be expanded
 
@@ -37,7 +41,8 @@ class Owner extends Model
   returned. It also applies to expansions you write in code, so a typo fails loudly.
 - It is a constant, not a property, so an OpenAPI attribute can read it (see below). The docs and the permit list
   cannot drift apart.
-- Each permitted field must be a relation (loaded), a mutator (appended), or a JsonModel attribute.
+- Each permitted field must be a JsonModel attribute (the main use), a relation (loaded), or a mutator (appended).
+  Only JsonModel attributes are free. Relations and mutators can run queries.
 
 ### Let the caller choose (the usual way)
 
@@ -132,8 +137,12 @@ which is what `parseExpandQuery()` reads. With OpenAPI's default for `form` (`ex
 The `enum` lists the top level fields. Mention dot notation in the description, as above.
 This library does not depend on swagger-php. The sample is documentation only.
 
-### Not supported
+### Known performance gaps
 
-- Mutators that run their own query still run once per row. Preload the data in your query (for example
-  with `withMax()`) and have the mutator read it.
-- Relations of items inside a `CollectionOfJsonModels` (`vehicles.account`) load once per item.
+These work, but they cost more queries than you might expect.
+
+- **Mutators in a list.** You can expand a mutator on a list or a paginated list. The planner cannot read the code
+  of a mutator. So it cannot batch what the mutator does. A mutator that uses the database (even through a
+  relation) works, but it runs its queries once per row (the N+1 pattern), unless you do extra work. Preload the
+  data in your own query (for example with `withMax()` or `with()`), and have the mutator read the preloaded value.
+- **Relations of items inside a `CollectionOfJsonModels`** (`vehicles.account`) load once per item.
