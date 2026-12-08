@@ -8,11 +8,12 @@ declare(strict_types=1);
 
 namespace Tests\Mocks\Models;
 
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Carsdotcom\LaravelJsonModel\Traits\HasFieldExpansion;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class Pet extends Model
+class Pet extends Model implements ExpandsFields
 {
     use HasFieldExpansion;
 

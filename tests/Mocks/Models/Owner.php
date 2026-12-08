@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Mocks\Models;
 
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Carsdotcom\LaravelJsonModel\Traits\HasFieldExpansion;
 use Carsdotcom\LaravelJsonModel\Traits\HasJsonModelAttributes;
 use Carsdotcom\LaravelJsonModel\CollectionOfJsonModels;
@@ -19,7 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $name
  * @property Person $person
  */
-class Owner extends Model
+class Owner extends Model implements ExpandsFields
 {
     use HasFieldExpansion;
     use HasJsonModelAttributes;

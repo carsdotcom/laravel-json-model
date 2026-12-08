@@ -22,10 +22,10 @@ hydrating the model). We found it so useful that it also works with normal Larav
 
 ### Declare what may be expanded
 
-Add the trait and list the fields in a constant:
+Implement the `ExpandsFields` interface, add the trait, and list the fields in a constant:
 
 ```php
-class Owner extends Model
+class Owner extends Model implements ExpandsFields
 {
     use HasFieldExpansion;
     use HasJsonModelAttributes; // only if you expand JsonModel attributes
@@ -34,6 +34,10 @@ class Owner extends Model
 }
 ```
 
+- The trait supplies every method of `ExpandsFields`. The interface is a marker the planner can check. For a nested
+  path such as `pets.owner`, the planner only goes through a related class (or JsonModel attribute type) that
+  implements `ExpandsFields`. A class that only uses the trait, without `implements ExpandsFields`, answers a nested
+  path with a 400 (`[pets] has nothing to expand`). Declare both on every model that can be expanded.
 - `EXPANDABLE` is required, and it is the only way to declare the permit list. It must be an array of non-empty
   strings, or the first use throws a `DomainException`. Do not put dots in the names: a request is split on dots
   first, so such an entry can never match.

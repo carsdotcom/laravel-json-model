@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Traits;
 
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Carsdotcom\LaravelJsonModel\Exceptions\FieldNotExpandableException;
 use Carsdotcom\LaravelJsonModel\Traits\HasFieldExpansion;
 use BadMethodCallException;
@@ -26,6 +27,7 @@ use Tests\BaseTestCase;
 use Tests\Mocks\Models\Owner;
 use Tests\Mocks\Models\Person;
 use Tests\Mocks\Models\Pet;
+use Tests\Mocks\Models\TraitOnlyThing;
 
 class HasFieldExpansionTest extends BaseTestCase
 {
@@ -646,7 +648,10 @@ class HasFieldExpansionTest extends BaseTestCase
             self::assertSame('secret', $e->field);
             self::assertSame('pets.owner', $e->parent);
             self::assertSame(400, $e->getStatusCode());
-            self::assertStringStartsWith('Cannot expand [pets.owner.secret]. Permitted fields of [pets.owner]:', $e->getMessage());
+            self::assertStringStartsWith(
+                'Cannot expand [pets.owner.secret]. Permitted fields of [pets.owner]:',
+                $e->getMessage(),
+            );
         }
     }
 
@@ -681,6 +686,24 @@ class HasFieldExpansionTest extends BaseTestCase
         $this->expectException(FieldNotExpandableException::class);
         $this->expectExceptionMessage('Cannot expand [things.anything]. [things] has nothing to expand.');
         $model->buildExpandedObject(['things.anything']);
+    }
+
+    public function testDotNotationThroughRelatedClassWithTheTraitButNotTheInterfaceIsABadRequest(): void
+    {
+        $model = new class extends Model implements ExpandsFields {
+            use HasFieldExpansion;
+
+            public const EXPANDABLE = ['things'];
+
+            public function things()
+            {
+                return $this->hasMany(TraitOnlyThing::class);
+            }
+        };
+
+        $this->expectException(FieldNotExpandableException::class);
+        $this->expectExceptionMessage('Cannot expand [things.owner]. [things] has nothing to expand.');
+        $model->makeExpansionPlan(['things.owner']);
     }
 
     public function testDotNotationThroughAMethodThatIsNotARelationThrows(): void

@@ -4,6 +4,9 @@
  * Adds the ability to expand a model.
  * This trait allows us to specify keys of relations and attributes and have them get loaded onto the model.
  *
+ * The model must also implement the `ExpandsFields` interface, which this trait fully supplies.
+ * Nested paths (`pets.owner`) only go through classes that implement it.
+ *
  * The model must declare `public const EXPANDABLE = ['field', ...]`, the fields that are allowed to be expanded.
  * It is a constant (not a property) so an OpenAPI attribute can use it, for example
  * `new OA\Items(enum: Owner::EXPANDABLE)`, and the docs and the permit list cannot drift apart.
@@ -20,6 +23,7 @@ declare(strict_types=1);
 
 namespace Carsdotcom\LaravelJsonModel\Traits;
 
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Carsdotcom\LaravelJsonModel\Exceptions\FieldNotExpandableException;
 use Carsdotcom\LaravelJsonModel\Exceptions\InvalidExpandQueryException;
 use Carsdotcom\LaravelJsonModel\ExpansionPlan;
@@ -111,7 +115,7 @@ trait HasFieldExpansion
             if (in_array($field, $jsonModelAttributes, true)) {
                 // Check the children now, so bad input fails before any query runs.
                 $type = $this->isJsonModelAttribute($field)[0];
-                if (!(new ClassUsesTrait())($type, __TRAIT__)) {
+                if (!is_a($type, ExpandsFields::class, true)) {
                     throw new FieldNotExpandableException(
                         explode('.', $grandchildren[0])[0],
                         [],
@@ -134,7 +138,7 @@ trait HasFieldExpansion
                 throw new LogicException("Field [{$field}] in EXPANDABLE is not valid.");
             }
             $related = $relation->getRelated();
-            if (!(new ClassUsesTrait())($related, __TRAIT__)) {
+            if (!$related instanceof ExpandsFields) {
                 throw new FieldNotExpandableException(
                     explode('.', $grandchildren[0])[0],
                     [],
