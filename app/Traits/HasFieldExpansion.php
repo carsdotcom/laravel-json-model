@@ -98,15 +98,32 @@ trait HasFieldExpansion
 
         $deep = [];
         foreach ($children as $field => $grandchildren) {
+            if (in_array($field, $appends, true)) {
+                // The value of a mutator is unknown until it runs, so there is nothing to check its children against.
+                // Refuse now, so the answer does not depend on the data and fails before any query runs.
+                throw new FieldNotExpandableException(
+                    explode('.', $grandchildren[0])[0],
+                    [],
+                    $field,
+                    "[{$field}] is a computed field, so it has nothing to expand.",
+                );
+            }
             if (in_array($field, $jsonModelAttributes, true)) {
                 // Check the children now, so bad input fails before any query runs.
                 $type = $this->isJsonModelAttribute($field)[0];
                 if (!(new ClassUsesTrait())($type, __TRAIT__)) {
-                    throw new DomainException(
-                        $type . ' does not use HasFieldExpansion, so ' . $field . ' cannot be expanded deeper.',
+                    throw new FieldNotExpandableException(
+                        explode('.', $grandchildren[0])[0],
+                        [],
+                        $field,
+                        "[{$field}] has nothing to expand.",
                     );
                 }
-                (new $type())->makeExpansionPlan($grandchildren);
+                try {
+                    (new $type())->makeExpansionPlan($grandchildren);
+                } catch (FieldNotExpandableException $e) {
+                    throw $e->underParent($field);
+                }
             }
             if (!array_key_exists($field, $relations)) {
                 $deep[$field] = $grandchildren;
@@ -118,11 +135,18 @@ trait HasFieldExpansion
             }
             $related = $relation->getRelated();
             if (!(new ClassUsesTrait())($related, __TRAIT__)) {
-                throw new DomainException(
-                    get_class($related) . ' does not use HasFieldExpansion, so ' . $field . ' cannot be expanded deeper.',
+                throw new FieldNotExpandableException(
+                    explode('.', $grandchildren[0])[0],
+                    [],
+                    $field,
+                    "[{$field}] has nothing to expand.",
                 );
             }
-            $relations[$field] = $related->makeExpansionPlan($grandchildren);
+            try {
+                $relations[$field] = $related->makeExpansionPlan($grandchildren);
+            } catch (FieldNotExpandableException $e) {
+                throw $e->underParent($field);
+            }
         }
 
         return new ExpansionPlan(static::class, $requested, $relations, $appends, $jsonModelAttributes, $deep);
@@ -223,8 +247,11 @@ trait HasFieldExpansion
     /**
      * Expects a query param like
      * ?expand=person,vehicle
-     * or like
-     * ?expand[person]=*&expand[vehicle]=*
+     *
+     * The array form `?expand[person]=*&expand[vehicle]=*` is also accepted.
+     * It is deprecated: we keep it only for historical reasons, because the project this trait came from
+     * has callers that still send it. Do not use it in new work. It is not in the README on purpose.
+     * It will be removed in a future major version.
      * @param string|array|null $expand
      * @return array<string>  fields to expand (both examples return ['person','vehicle'])
      * @throws InvalidExpandQueryException (HTTP 400) if the value is not one of those forms

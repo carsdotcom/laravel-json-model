@@ -17,7 +17,7 @@ class InvalidExpandQueryException extends HttpException
     {
         parent::__construct(
             Response::HTTP_BAD_REQUEST,
-            "Invalid expand query: {$detail}. Use expand=a,b or expand[a]=*.",
+            "Invalid expand query: {$detail}. Use expand=a,b.",
         );
     }
 }

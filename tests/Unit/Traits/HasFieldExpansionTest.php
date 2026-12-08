@@ -277,7 +277,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = $this->makeOwner();
 
         $this->expectException(FieldNotExpandableException::class);
-        $this->expectExceptionMessage('Cannot expand [secret]');
+        $this->expectExceptionMessage('Cannot expand [vehicles.secret]. Permitted fields of [vehicles]: label.');
         $owner->buildExpandedObject(['vehicles.secret']);
     }
 
@@ -286,7 +286,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $pet = $this->makeOwner()->pets()->first();
 
         $this->expectException(FieldNotExpandableException::class);
-        $this->expectExceptionMessage('Cannot expand [secret]');
+        $this->expectExceptionMessage('Cannot expand [owner.secret]. Permitted fields of [owner]:');
         $pet->buildExpandedObject(['owner.secret']);
     }
 
@@ -392,7 +392,7 @@ class HasFieldExpansionTest extends BaseTestCase
         } catch (InvalidExpandQueryException $e) {
             self::assertSame(400, $e->getStatusCode());
             self::assertStringContainsString($detail, $e->getMessage());
-            self::assertStringContainsString('Use expand=a,b or expand[a]=*', $e->getMessage());
+            self::assertStringContainsString('Use expand=a,b', $e->getMessage());
         }
     }
 
@@ -520,6 +520,65 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertSame('OWNER 3', $pets->last()->toArray()['owner']['shout_name']);
     }
 
+    /** @return array<string, array{string}> */
+    public static function malformedPathProvider(): array
+    {
+        return [
+            'empty segment' => ['pets..owner'],
+            'leading dot' => ['.pets'],
+            'trailing dot' => ['pets.'],
+            'wrong case' => ['Pets'],
+            'wrong case below the top' => ['pets.Owner'],
+        ];
+    }
+
+    #[DataProvider('malformedPathProvider')]
+    public function testMalformedOrMiscasedPathsAreABadRequestBeforeAnyQuery(string $path): void
+    {
+        $queries = $this->queriesDuring(function () use ($path) {
+            try {
+                Owner::expansionPlan([$path]);
+                self::fail("Expected a 400 for [{$path}]");
+            } catch (FieldNotExpandableException $e) {
+                self::assertSame(400, $e->getStatusCode());
+            }
+        });
+
+        self::assertSame([], $queries);
+    }
+
+    public function testOrderOfAParentAndItsChildPathDoesNotMatter(): void
+    {
+        $this->makeOwners(2);
+
+        foreach ([['pets.owner', 'pets'], ['pets', 'pets.owner']] as $with) {
+            $owner = Owner::query()->expand($with)->first();
+
+            self::assertSame('Owner 1', $owner->toArray()['pets'][0]['owner']['name']);
+        }
+    }
+
+    public function testThreeLevelPathsBatchEveryLevelInTheScope(): void
+    {
+        $this->makeOwners(3);
+
+        $owners = null;
+        $queries = $this->queriesDuring(function () use (&$owners) {
+            $owners = Owner::query()->expand(['pets.owner.pets'])->get();
+        });
+
+        // owners, pets, the pets' owners, those owners' pets
+        self::assertCount(4, $queries, implode("\n", $queries));
+        self::assertCount(2, $owners->last()->toArray()['pets'][0]['owner']['pets']);
+    }
+
+    public function testRepeatedExpandKeyKeepsOnlyTheLastValueLikePhpDoes(): void
+    {
+        $request = Request::create('/owners?expand=pets&expand=shout_name');
+
+        self::assertSame(['shout_name'], Owner::expansionPlanFromRequest($request)->requested);
+    }
+
     public function testExpandFromRequestScope(): void
     {
         $this->makeOwners(2);
@@ -574,8 +633,21 @@ class HasFieldExpansionTest extends BaseTestCase
     public function testPlanChecksThePermitListOfTheRelatedClass(): void
     {
         $this->expectException(FieldNotExpandableException::class);
-        $this->expectExceptionMessage('Cannot expand [secret]');
+        $this->expectExceptionMessage('Cannot expand [pets.secret]. Permitted fields of [pets]: owner.');
         Owner::expansionPlan(['pets.secret']);
+    }
+
+    public function testNestedPathInTheMessageCoversEveryLevel(): void
+    {
+        try {
+            Owner::expansionPlan(['pets.owner.secret']);
+            self::fail('Expected FieldNotExpandableException');
+        } catch (FieldNotExpandableException $e) {
+            self::assertSame('secret', $e->field);
+            self::assertSame('pets.owner', $e->parent);
+            self::assertSame(400, $e->getStatusCode());
+            self::assertStringStartsWith('Cannot expand [pets.owner.secret]. Permitted fields of [pets.owner]:', $e->getMessage());
+        }
     }
 
     public function testPlanFromRequest(): void
@@ -593,7 +665,7 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertSame(['pets.owner'], $plan->relationPaths());
     }
 
-    public function testDotNotationThroughRelatedClassWithoutTheTraitThrows(): void
+    public function testDotNotationThroughRelatedClassWithoutTheTraitIsABadRequest(): void
     {
         $model = new class extends Model {
             use HasFieldExpansion;
@@ -606,8 +678,8 @@ class HasFieldExpansionTest extends BaseTestCase
             }
         };
 
-        $this->expectException(DomainException::class);
-        $this->expectExceptionMessage('does not use HasFieldExpansion');
+        $this->expectException(FieldNotExpandableException::class);
+        $this->expectExceptionMessage('Cannot expand [things.anything]. [things] has nothing to expand.');
         $model->buildExpandedObject(['things.anything']);
     }
 
@@ -677,23 +749,41 @@ class HasFieldExpansionTest extends BaseTestCase
         self::assertSame([], $queries);
     }
 
-    public function testDotNotationThroughJsonModelAttributeWithoutTheTraitThrows(): void
+    public function testDotNotationThroughJsonModelAttributeWithoutTheTraitIsABadRequest(): void
     {
-        $this->expectException(DomainException::class);
-        $this->expectExceptionMessage('does not use HasFieldExpansion, so person cannot be expanded deeper');
-        Owner::expansionPlan(['person.address']);
+        try {
+            Owner::expansionPlan(['person.address']);
+            self::fail('Expected FieldNotExpandableException');
+        } catch (FieldNotExpandableException $e) {
+            self::assertSame(400, $e->getStatusCode());
+            self::assertSame('Cannot expand [person.address]. [person] has nothing to expand.', $e->getMessage());
+        }
     }
 
-    public function testDotNotationThroughAMutatorValueThatCannotExpandThrows(): void
-    {
-        $owner = $this->makeOwner();
 
-        $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('Field [shout_name] in EXPANDABLE cannot be expanded deeper');
-        $owner->buildExpandedObject(['shout_name.anything']);
+    /**
+     * A mutator has no related class to check children against, so children are refused at plan time.
+     * The answer is a 400 and does not depend on the data or on a query.
+     */
+    public function testChildrenOfAMutatorAreABadRequestBeforeAnyQuery(): void
+    {
+        $queries = $this->queriesDuring(function () {
+            try {
+                Owner::expansionPlan(['shout_name.anything']);
+                self::fail('Expected FieldNotExpandableException');
+            } catch (FieldNotExpandableException $e) {
+                self::assertSame(400, $e->getStatusCode());
+                self::assertSame(
+                    'Cannot expand [shout_name.anything]. ' .
+                        '[shout_name] is a computed field, so it has nothing to expand.',
+                    $e->getMessage(),
+                );
+            }
+        });
+        self::assertSame([], $queries);
     }
 
-    public function testDotNotationThroughAMutatorThatReturnsNullIsSkipped(): void
+    public function testChildrenOfAMutatorAreABadRequestEvenWhenTheValueIsNull(): void
     {
         $model = new class extends Model {
             use HasFieldExpansion;
@@ -706,9 +796,14 @@ class HasFieldExpansionTest extends BaseTestCase
             }
         };
 
+        $this->expectException(FieldNotExpandableException::class);
         $model->buildExpandedObject(['nothing.anything']);
+    }
 
-        self::assertSame(['nothing' => null], $model->toArray());
+    public function testChildrenOfAMutatorAreABadRequestInTheScope(): void
+    {
+        $this->expectException(FieldNotExpandableException::class);
+        Owner::query()->expand(['shout_name.anything']);
     }
 
     /**

@@ -13,8 +13,12 @@ For now, you will need to add the following for events to work properly.
 
 ## Field expansion (`HasFieldExpansion`)
 
-Lets an API caller opt in to extra fields with `?expand=a,b` (or `?expand[a]=*`).
-Add the trait to a model and list what callers may expand in a constant:
+Lets an API return more of a model than its default shape: relations, computed fields, and JsonModel attributes.
+The caller can ask for them with `?expand=a,b`, or the endpoint can always include them.
+
+### Declare what may be expanded
+
+Add the trait and list the fields in a constant:
 
 ```php
 class Owner extends Model
@@ -24,21 +28,69 @@ class Owner extends Model
 
     public const EXPANDABLE = ['pets', 'shout_name', 'person'];
 }
-
-$owner->buildExpandedObjectFromRequest($request); // or ->buildExpandedObject(['pets'])
 ```
 
 - `EXPANDABLE` is required, and it is the only way to declare the permit list. It must be an array of non-empty
-  strings, or the first use throws a `DomainException`. It is a security feature: without it a caller could expand
-  any relation and leak data that was never meant to be returned.
+  strings, or the first use throws a `DomainException`. Do not put dots in the names: a request is split on dots
+  first, so such an entry can never match.
+- It is a security feature: without it a caller could expand any relation and leak data that was never meant to be
+  returned. It also applies to expansions you write in code, so a typo fails loudly.
 - It is a constant, not a property, so an OpenAPI attribute can read it (see below). The docs and the permit list
   cannot drift apart.
 - Each permitted field must be a relation (loaded), a mutator (appended), or a JsonModel attribute.
-- Bad input from the caller is an HTTP 400, never a 500:
-  - A field outside the permit list throws `FieldNotExpandableException`. Its message names the permitted fields.
-    The permit list is static and does not depend on the caller, so list it in your API description too.
-  - A malformed `expand` param (`expand[a]=b`, `expand[]=x`, `expand[a][b]=*`) throws `InvalidExpandQueryException`.
-  - Spaces around names are ignored: `?expand=a, b` is `a` and `b`.
+
+### Let the caller choose (the usual way)
+
+Make a plan from the request, then return the result. Planning checks the request against the permit lists
+before any query runs, so bad input is a 400 and costs nothing.
+
+```php
+public function index(Request $request)
+{
+    $plan = Owner::expansionPlanFromRequest($request);
+
+    return Owner::query()->expand($plan)->paginate(500);
+}
+
+public function show(Request $request, Owner $owner)
+{
+    return $owner->buildExpandedObjectFromRequest($request);
+}
+```
+
+A list costs a constant number of queries: relations are eager loaded with `with()`, so a page of 500 rows costs one
+extra query per relation, not one per row.
+
+The plan also tells you what was asked for. Use that to add data only when it is needed, for example an aggregate
+that a computed field reads:
+
+```php
+$plan = Owner::expansionPlanFromRequest($request);
+$query = Owner::query();
+if ($plan->has('last_call_at')) {
+    $query->withMax('calls as last_call_at', 'updated_at');
+}
+
+return $query->expand($plan)->paginate(500);
+```
+
+### Build the expansion into the endpoint
+
+When an endpoint always returns the same extra fields, expand them in code. Dot notation reaches inside a field.
+
+```php
+return $owner->fresh()->buildExpandedObject(['pets.owner', 'person', 'shout_name']);
+```
+
+### What the caller can send, and what they get back
+
+The caller sends `?expand=a,b`. Spaces around names are ignored.
+
+- Bad input from the caller is an HTTP 400:
+  - A field outside the permit list, at any depth, throws `FieldNotExpandableException`. Its message names the
+    permitted fields. The permit list does not depend on the caller, so list it in your API description too.
+  - A child path on a field with nothing to expand (`shout_name.x`) is the same exception.
+  - A malformed `expand` param throws `InvalidExpandQueryException`.
 - A bad permit list or model setup is a developer mistake and throws a `DomainException` or `LogicException`.
 - A permitted to-one relation with no related row expands to `null`.
 - Dot notation works through to-one and to-many relations (each related model must use the trait and has its own
@@ -80,37 +132,8 @@ which is what `parseExpandQuery()` reads. With OpenAPI's default for `form` (`ex
 The `enum` lists the top level fields. Mention dot notation in the description, as above.
 This library does not depend on swagger-php. The sample is documentation only.
 
-### Lists: expand in a constant number of queries
+### Not supported
 
-`buildExpandedObject()` works on one model. For a list, use the query scope. Relations are eager loaded
-with `with()`, so a page of 500 rows costs one extra query per relation, not one per row:
-
-```php
-Owner::query()->expand(['pets', 'shout_name'])->paginate(500);
-Owner::query()->expandFromRequest($request)->get();
-```
-
-### Validate before you query
-
-`expansionPlan()` checks the requested fields against the permit lists, with no model data and no queries.
-It throws `FieldNotExpandableException` for a field that is not permitted, including children of relations and
-JsonModel attributes. Use it to reject bad input early, or to see which fields were asked for with
-`$plan->has('field')` (or `$plan->requested`), for example to add an aggregate such as `withMax()` to your own query
-only when it is needed. Pass the same plan to the scope so the request is planned once:
-
-```php
-$plan = Owner::expansionPlanFromRequest($request);
-$query = Owner::query();
-if ($plan->has('last_call_at')) {
-    $query->withMax('calls as last_call_at', 'updated_at');
-}
-$page = $query->expand($plan)->paginate(500);
-```
-
-Planning creates an empty instance with `new static()`, like Laravel's own `static::query()`,
-so the model must be constructible without arguments.
-
-Not supported:
 - Mutators that run their own query still run once per row. Preload the data in your query (for example
   with `withMax()`) and have the mutator read it.
 - Relations of items inside a `CollectionOfJsonModels` (`vehicles.account`) load once per item.
