@@ -38,6 +38,7 @@ class Owner extends Model implements ExpandsFields
   path such as `pets.owner`, the planner only goes through a related class (or JsonModel attribute type) that
   implements `ExpandsFields`. A class that only uses the trait, without `implements ExpandsFields`, answers a nested
   path with a 400 (`[pets] has nothing to expand`). Declare both on every model that can be expanded.
+  A `CollectionOfJsonModels` implements `ExpandsFields` too, by passing on to its item class.
 - `EXPANDABLE` is required, and it is the only way to declare the permit list. It must be an array of non-empty
   strings, or the first use throws a `DomainException`. Do not put dots in the names: a request is split on dots
   first, so such an entry can never match.
@@ -63,7 +64,7 @@ public function index(Request $request)
 
 public function show(Request $request, Owner $owner)
 {
-    return $owner->buildExpandedObjectFromRequest($request);
+    return $owner->expandObjectFromRequest($request);
 }
 ```
 
@@ -88,7 +89,7 @@ return $query->expand($plan)->paginate(500);
 When an endpoint always returns the same extra fields, expand them in code. Dot notation reaches inside a field.
 
 ```php
-return $owner->fresh()->buildExpandedObject(['pets.owner', 'person', 'shout_name']);
+return $owner->fresh()->expandObject(['pets.owner', 'person', 'shout_name']);
 ```
 
 ### What the caller can send, and what they get back

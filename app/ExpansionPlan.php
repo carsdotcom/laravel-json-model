@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Carsdotcom\LaravelJsonModel;
 
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -102,13 +103,13 @@ final class ExpansionPlan
                 if ($value === null) {
                     continue;
                 }
-                if (!method_exists($value, 'buildExpandedObject')) {
+                if (!$value instanceof ExpandsFields) {
                     throw new LogicException(
                         "Field [{$field}] in EXPANDABLE cannot be expanded deeper, " .
-                            'its value does not use HasFieldExpansion.',
+                            'its value does not implement ExpandsFields.',
                     );
                 }
-                $value->buildExpandedObject($children);
+                $value->expandObject($children);
             }
         }
 

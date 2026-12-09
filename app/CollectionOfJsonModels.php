@@ -9,7 +9,9 @@ declare(strict_types=1);
 namespace Carsdotcom\LaravelJsonModel;
 
 use Carsdotcom\JsonSchemaValidation\Exceptions\JsonSchemaValidationException;
+use Carsdotcom\LaravelJsonModel\Contracts\ExpandsFields;
 use Carsdotcom\LaravelJsonModel\Exceptions\UniqueException;
+use Carsdotcom\LaravelJsonModel\ExpansionPlan;
 use Carsdotcom\JsonSchemaValidation\SchemaValidator;
 use Carsdotcom\JsonSchemaValidation\Contracts\CanValidate;
 use Carsdotcom\LaravelJsonModel\Helpers\FriendlyClassName;
@@ -25,7 +27,7 @@ use Symfony\Component\HttpFoundation\Response;
  * @extends Collection<TKey, TValue>
  * @implements ArrayAccess<TKey, TValue>
  */
-class CollectionOfJsonModels extends Collection implements CanValidate
+class CollectionOfJsonModels extends Collection implements CanValidate, ExpandsFields
 {
     use HasLinkedData;
 
@@ -312,25 +314,56 @@ class CollectionOfJsonModels extends Collection implements CanValidate
     }
 
     /**
-     * If you try to buildExpandedObject a CollectionOfJsonModels,
-     * make sure the children support it,
-     * then expand all the children with the requested attributes.
-     * @param array $with
-     * @return CollectionOfJsonModels
+     * A collection plans like its item class, so a typed collection can be used wherever a model that
+     * implements ExpandsFields is expected.
+     * @param array<string> $with  of properties, including nested properties with dot-notation
+     * @throws \DomainException if the collection has no item class, or the item class cannot be expanded
+     */
+    public function makeExpansionPlan(array $with): ExpansionPlan
+    {
+        return $this->newExpandableItem()->makeExpansionPlan($with);
+    }
+
+    /**
+     * Expand every item with the requested fields. The request is planned once for all the items.
+     * @param array<string> $with  of properties, including nested properties with dot-notation
+     * @throws \DomainException if the collection has no item class, or the item class cannot be expanded
+     */
+    public function expandObject(array $with): self
+    {
+        if ($this->itemClass && !is_a($this->itemClass, ExpandsFields::class, true)) {
+            // Items from before ExpandsFields existed may still have their own buildExpandedObject().
+            if (method_exists($this->itemClass, 'buildExpandedObject')) {
+                foreach ($this->items as $item) {
+                    $item->buildExpandedObject($with);
+                }
+                return $this;
+            }
+        }
+        $this->makeExpansionPlan($with)->apply($this->items);
+        return $this;
+    }
+
+    /**
+     * @deprecated Use expandObject(). This name stays for existing callers and will be removed in a future
+     *             major version.
+     * @param array<string> $with
      */
     public function buildExpandedObject(array $with): self
     {
-        if (!method_exists($this->itemClass, 'buildExpandedObject')) {
+        return $this->expandObject($with);
+    }
+
+    private function newExpandableItem(): ExpandsFields
+    {
+        if (!$this->itemClass || !is_a($this->itemClass, ExpandsFields::class, true)) {
             throw new \DomainException(
                 (new FriendlyClassName())($this) .
-                ' cannot buildExpandedObject because ' .
-                (new FriendlyClassName())($this->itemClass) .
+                ' cannot expandObject because ' .
+                (new FriendlyClassName())($this->itemClass ?: 'an untyped collection') .
                 ' does not support it.',
             );
         }
-        foreach ($this->items as $item) {
-            $item->buildExpandedObject($with);
-        }
-        return $this;
+        return new $this->itemClass();
     }
 }

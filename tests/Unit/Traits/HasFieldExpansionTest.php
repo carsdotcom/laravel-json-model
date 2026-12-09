@@ -24,10 +24,13 @@ use Illuminate\Support\Facades\Schema;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BaseTestCase;
+use Carsdotcom\LaravelJsonModel\CollectionOfJsonModels;
+use Tests\Mocks\Models\ExpandableVehicle;
 use Tests\Mocks\Models\Owner;
 use Tests\Mocks\Models\Person;
 use Tests\Mocks\Models\Pet;
 use Tests\Mocks\Models\TraitOnlyThing;
+use Tests\Mocks\Models\Vehicle;
 
 class HasFieldExpansionTest extends BaseTestCase
 {
@@ -69,7 +72,7 @@ class HasFieldExpansionTest extends BaseTestCase
             class_basename($model) .
                 ' must define `public const EXPANDABLE`, an array of non-empty strings, but does not define it',
         );
-        $model->buildExpandedObject([]);
+        $model->expandObject([]);
     }
 
     public function testPermitListConstantMustBeArray(): void
@@ -82,7 +85,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('but is not an array');
-        $model->buildExpandedObject([]);
+        $model->expandObject([]);
     }
 
     #[DataProvider('provideInvalidPermitListEntries')]
@@ -90,7 +93,7 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('but has an entry that is not a non-empty string');
-        $model::getPermittedExpands();
+        callStaticMethod($model, 'getPermittedExpands');
     }
 
     public static function provideInvalidPermitListEntries(): iterable
@@ -130,12 +133,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('The `$expandable` property is no longer supported, rename it to a constant');
-        $model->buildExpandedObject([]);
-    }
-
-    public function testPermittedExpandsCanBeReadStaticallyWithoutAnInstance(): void
-    {
-        self::assertSame(['pets', 'shout_name', 'person', 'missing', 'vehicles'], Owner::getPermittedExpands());
+        $model->expandObject([]);
     }
 
     public function testNotPermittedFieldThrows(): void
@@ -147,7 +145,7 @@ class HasFieldExpansionTest extends BaseTestCase
         };
 
         try {
-            $model->buildExpandedObject(['money']);
+            $model->expandObject(['money']);
             self::fail('Expected FieldNotExpandableException');
         } catch (FieldNotExpandableException $e) {
             self::assertSame('Cannot expand [money]. Permitted fields: cars.', $e->getMessage());
@@ -167,7 +165,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(FieldNotExpandableException::class);
         $this->expectExceptionMessage('Cannot expand [money]');
-        $model->buildExpandedObject(['money', 'cars', 'reach']);
+        $model->expandObject(['money', 'cars', 'reach']);
     }
 
     public function testExpandsRelation(): void
@@ -175,7 +173,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = $this->makeOwner();
         self::assertArrayNotHasKey('pets', $owner->toArray());
 
-        $owner->buildExpandedObject(['pets']);
+        $owner->expandObject(['pets']);
 
         self::assertSame('Rex', $owner->toArray()['pets'][0]['name']);
     }
@@ -194,7 +192,7 @@ class HasFieldExpansionTest extends BaseTestCase
         };
         self::assertSame([], $model->toArray());
 
-        $model->buildExpandedObject(['magic']);
+        $model->expandObject(['magic']);
 
         self::assertSame(['magic' => 'Mike'], $model->toArray());
     }
@@ -212,7 +210,7 @@ class HasFieldExpansionTest extends BaseTestCase
             }
         };
 
-        $model->buildExpandedObject(['magic']);
+        $model->expandObject(['magic']);
 
         self::assertSame(['magic' => 'Mike'], $model->toArray());
     }
@@ -222,7 +220,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = $this->makeOwner();
         self::assertIsArray($owner->toArray()['person'], 'raw column data before expansion');
 
-        $owner->buildExpandedObject(['person']);
+        $owner->expandObject(['person']);
 
         self::assertInstanceOf(Person::class, $owner->toArray()['person']);
         self::assertSame('Pat', $owner->toArray()['person']['first_name']);
@@ -232,7 +230,7 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $owner = $this->makeOwner();
 
-        $owner->buildExpandedObject(['pets', 'shout_name', 'person']);
+        $owner->expandObject(['pets', 'shout_name', 'person']);
 
         $array = $owner->toArray();
         self::assertSame('Rex', $array['pets'][0]['name']);
@@ -244,7 +242,7 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $pet = $this->makeOwner()->pets()->first();
 
-        $pet->buildExpandedObject(['owner.shout_name', 'owner.person']);
+        $pet->expandObject(['owner.shout_name', 'owner.person']);
 
         $array = $pet->toArray();
         self::assertSame('PAT', $array['owner']['shout_name']);
@@ -255,20 +253,20 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $owner = $this->makeOwner();
 
-        $owner->buildExpandedObject(['vehicles']);
+        $owner->expandObject(['vehicles']);
 
         self::assertCount(1, $owner->vehicles);
     }
 
     /**
-     * CollectionOfJsonModels::buildExpandedObject() forwards to each item,
+     * CollectionOfJsonModels::expandObject() forwards to each item,
      * so dot-notation through a collection of JsonModels works.
      */
     public function testDotNotationThroughJsonModelCollectionExpandsEachItem(): void
     {
         $owner = $this->makeOwner();
 
-        $owner->buildExpandedObject(['vehicles.label']);
+        $owner->expandObject(['vehicles.label']);
 
         self::assertSame('Vehicle 1HGCM82633A004352', $owner->vehicles->first()->label);
         self::assertSame('Vehicle 1HGCM82633A004352', $owner->vehicles->first()->toArray()['label']);
@@ -280,7 +278,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(FieldNotExpandableException::class);
         $this->expectExceptionMessage('Cannot expand [vehicles.secret]. Permitted fields of [vehicles]: label.');
-        $owner->buildExpandedObject(['vehicles.secret']);
+        $owner->expandObject(['vehicles.secret']);
     }
 
     public function testDotNotationStillValidatesPermitList(): void
@@ -289,7 +287,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(FieldNotExpandableException::class);
         $this->expectExceptionMessage('Cannot expand [owner.secret]. Permitted fields of [owner]:');
-        $pet->buildExpandedObject(['owner.secret']);
+        $pet->expandObject(['owner.secret']);
     }
 
     public function testExpandingFieldThatIsNeitherRelationMutatorNorJsonModelAttributeThrows(): void
@@ -302,7 +300,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('Field [foo] in EXPANDABLE is not valid.');
-        $model->buildExpandedObject(['foo']);
+        $model->expandObject(['foo']);
     }
 
     /**
@@ -313,7 +311,7 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $pet = Pet::create(['owner_id' => 999, 'name' => 'Orphan']);
 
-        $pet->buildExpandedObject(['owner']);
+        $pet->expandObject(['owner']);
 
         self::assertTrue($pet->relationLoaded('owner'));
         self::assertNull($pet->owner);
@@ -326,7 +324,7 @@ class HasFieldExpansionTest extends BaseTestCase
         $owner = $this->makeOwner();
 
         try {
-            $owner->buildExpandedObject(['pets', 'secret']);
+            $owner->expandObject(['pets', 'secret']);
             self::fail('Expected FieldNotExpandableException');
         } catch (FieldNotExpandableException) {
             self::assertFalse($owner->relationLoaded('pets'));
@@ -343,7 +341,7 @@ class HasFieldExpansionTest extends BaseTestCase
                 $queries[] = $query->sql;
             });
 
-        $owner->buildExpandedObject(['pets']);
+        $owner->expandObject(['pets']);
 
         self::assertCount(1, $queries, implode("
 ", $queries));
@@ -353,7 +351,7 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $owner = $this->makeOwner();
 
-        $owner->buildExpandedObject(['pets.owner']);
+        $owner->expandObject(['pets.owner']);
 
         self::assertSame('Pat', $owner->toArray()['pets'][0]['owner']['name']);
     }
@@ -409,7 +407,7 @@ class HasFieldExpansionTest extends BaseTestCase
     }
 
     #[DataProvider('provideParseExpandQuerySuccess')]
-    public function testBuildExpandedObjectFromRequestParsesQuery(string|array|null $expand, array $expected): void
+    public function testExpandObjectFromRequestParsesQuery(string|array|null $expand, array $expected): void
     {
         $model = new class extends Model {
             use HasFieldExpansion;
@@ -417,7 +415,7 @@ class HasFieldExpansionTest extends BaseTestCase
             public array $received = [];
             public const EXPANDABLE = [];
 
-            public function buildExpandedObject(array $with): self
+            public function expandObject(array $with): self
             {
                 $this->received = $with;
                 return $this;
@@ -426,17 +424,17 @@ class HasFieldExpansionTest extends BaseTestCase
         $request = new Request();
         $request->query->add(['expand' => $expand]);
 
-        $model->buildExpandedObjectFromRequest($request);
+        $model->expandObjectFromRequest($request);
 
         self::assertSame($expected, array_values($model->received));
     }
 
-    public function testBuildExpandedObjectFromRequestExpands(): void
+    public function testExpandObjectFromRequestExpands(): void
     {
         $owner = $this->makeOwner();
         $request = Request::create('/owners/1', 'GET', ['expand' => 'pets,person']);
 
-        $owner->buildExpandedObjectFromRequest($request);
+        $owner->expandObjectFromRequest($request);
 
         $array = $owner->toArray();
         self::assertArrayHasKey('pets', $array);
@@ -685,7 +683,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(FieldNotExpandableException::class);
         $this->expectExceptionMessage('Cannot expand [things.anything]. [things] has nothing to expand.');
-        $model->buildExpandedObject(['things.anything']);
+        $model->expandObject(['things.anything']);
     }
 
     public function testDotNotationThroughRelatedClassWithTheTraitButNotTheInterfaceIsABadRequest(): void
@@ -721,7 +719,7 @@ class HasFieldExpansionTest extends BaseTestCase
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('Field [helper] in EXPANDABLE is not valid.');
-        $model->buildExpandedObject(['helper.anything']);
+        $model->expandObject(['helper.anything']);
     }
 
     public function testPlanHasReportsRequestedTopLevelFields(): void
@@ -820,7 +818,7 @@ class HasFieldExpansionTest extends BaseTestCase
         };
 
         $this->expectException(FieldNotExpandableException::class);
-        $model->buildExpandedObject(['nothing.anything']);
+        $model->expandObject(['nothing.anything']);
     }
 
     public function testChildrenOfAMutatorAreABadRequestInTheScope(): void
@@ -836,11 +834,11 @@ class HasFieldExpansionTest extends BaseTestCase
     {
         $owner = Owner::create(['name' => 'Pat']);
 
-        $owner->buildExpandedObject(['pets']);
+        $owner->expandObject(['pets']);
         self::assertSame([], $owner->toArray()['pets']);
 
         $owner->pets()->create(['name' => 'Rex']);
-        $owner->buildExpandedObject(['pets']);
+        $owner->expandObject(['pets']);
 
         self::assertCount(1, $owner->toArray()['pets']);
     }
@@ -848,12 +846,83 @@ class HasFieldExpansionTest extends BaseTestCase
     public function testExpandingTwiceReloadsNestedRelations(): void
     {
         $pet = $this->makeOwner()->pets()->first();
-        $pet->buildExpandedObject(['owner.pets']);
+        $pet->expandObject(['owner.pets']);
         self::assertCount(1, $pet->toArray()['owner']['pets']);
 
         $pet->owner->pets()->create(['name' => 'Fido']);
-        $pet->buildExpandedObject(['owner.pets']);
+        $pet->expandObject(['owner.pets']);
 
         self::assertCount(2, $pet->toArray()['owner']['pets']);
+    }
+
+    private function vehicles(string $itemClass = ExpandableVehicle::class): CollectionOfJsonModels
+    {
+        return (new CollectionOfJsonModels())
+            ->setType($itemClass)
+            ->push(new $itemClass(['vin' => 'A']))
+            ->push(new $itemClass(['vin' => 'B']));
+    }
+
+    public function testTypedCollectionExpandsEveryItem(): void
+    {
+        $vehicles = $this->vehicles();
+
+        self::assertInstanceOf(ExpandsFields::class, $vehicles);
+        self::assertSame($vehicles, $vehicles->expandObject(['label']));
+        self::assertSame(['Vehicle A', 'Vehicle B'], $vehicles->map->toArray()->pluck('label')->all());
+    }
+
+    public function testTypedCollectionPlansLikeItsItemClass(): void
+    {
+        $plan = $this->vehicles()->makeExpansionPlan(['label']);
+
+        self::assertSame(ExpandableVehicle::class, $plan->modelClass);
+        self::assertTrue($plan->has('label'));
+    }
+
+    public function testTypedCollectionRefusesFieldsItsItemClassDoesNotPermit(): void
+    {
+        $this->expectException(FieldNotExpandableException::class);
+        $this->vehicles()->expandObject(['secret']);
+    }
+
+    public function testUntypedCollectionCannotPlanOrExpand(): void
+    {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('cannot expandObject because an untyped collection does not support it.');
+        (new CollectionOfJsonModels())->makeExpansionPlan(['label']);
+    }
+
+    public function testCollectionOfItemsThatCannotExpandThrows(): void
+    {
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('does not support it.');
+        $this->vehicles(Vehicle::class)->expandObject(['label']);
+    }
+
+    public function testCollectionStillCallsTheOldMethodNameOnItems(): void
+    {
+        $legacy = new class (['vin' => 'A']) extends Vehicle {
+            public array $calls = [];
+
+            public function buildExpandedObject(array $with): self
+            {
+                $this->calls[] = $with;
+                return $this;
+            }
+        };
+        $vehicles = (new CollectionOfJsonModels())->setType($legacy::class)->push($legacy);
+
+        $vehicles->expandObject(['label']);
+
+        self::assertSame([['label']], $legacy->calls);
+    }
+
+    public function testDeprecatedBuildExpandedObjectOnACollectionExpandsLikeExpandObject(): void
+    {
+        $vehicles = $this->vehicles();
+
+        self::assertSame($vehicles, $vehicles->buildExpandedObject(['label']));
+        self::assertSame('Vehicle A', $vehicles->first()->toArray()['label']);
     }
 }

@@ -46,7 +46,7 @@ trait HasFieldExpansion
      * @throws DomainException if the model has no permit list
      * @throws LogicException if a permitted field is not a relation, mutator, or JsonModel attribute
      */
-    public function buildExpandedObject(array $with): self
+    public function expandObject(array $with): self
     {
         $this->makeExpansionPlan($with)->apply([$this]);
 
@@ -204,7 +204,7 @@ trait HasFieldExpansion
      * @throws DomainException if the class implementing this trait does not define EXPANDABLE as an array
      *                         of non-empty strings
      */
-    public static function getPermittedExpands(): array
+    protected static function getPermittedExpands(): array
     {
         $problem = null;
         if (!defined(static::class . '::EXPANDABLE')) {
@@ -231,10 +231,10 @@ trait HasFieldExpansion
     /**
      * Given a request with a query param 'expand', expand those properties on $this
      */
-    public function buildExpandedObjectFromRequest(Request $request): self
+    public function expandObjectFromRequest(Request $request): self
     {
         $with = self::parseExpandQuery($request->query('expand'));
-        return $this->buildExpandedObject($with);
+        return $this->expandObject($with);
     }
 
     /**

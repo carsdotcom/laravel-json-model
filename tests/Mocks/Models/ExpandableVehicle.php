@@ -1,7 +1,7 @@
 <?php
 
 /**
- * A JsonModel that can be expanded, to exercise CollectionOfJsonModels::buildExpandedObject().
+ * A JsonModel that can be expanded, to exercise CollectionOfJsonModels::expandObject().
  */
 
 declare(strict_types=1);
